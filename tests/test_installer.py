@@ -79,6 +79,8 @@ class TestGracefulKiller(unittest.TestCase):
     @patch("signal.signal")
     def test_signal_registration(self, mock_signal):
         """Test that signals are registered"""
+        GracefulKiller()
+
         # Check both SIGINT and SIGTERM are registered
         calls = mock_signal.call_args_list
         self.assertEqual(len(calls), 2)
@@ -185,9 +187,10 @@ class TestMT5Installer(unittest.TestCase):
     @patch("requests.Session.get")
     def test_download_file_with_cache(self, mock_get):
         """Test download uses cache when available"""
-        # Create cached file
+        # Create cached file (the cache is keyed by destination file name)
         url = "http://test.com/file.exe"
-        cache_file = self.installer.cache_dir / "file.exe"
+        dest = Path(self.temp_dir) / "downloaded.exe"
+        cache_file = self.installer.cache_dir / dest.name
         cache_file.write_text("cached content")
 
         # Save recent cache metadata
@@ -195,7 +198,6 @@ class TestMT5Installer(unittest.TestCase):
             url, {"timestamp": datetime.now().isoformat(), "checksum": "test"}
         )
 
-        dest = Path(self.temp_dir) / "downloaded.exe"
         result = self.installer.download_file(url, dest)
 
         # Should not call get since cache is used
