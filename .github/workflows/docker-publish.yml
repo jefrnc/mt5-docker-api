@@ -156,19 +156,19 @@ jobs:
 
       - name: Run Trivy in JSON format
         run: |
-          # Install Trivy
-          sudo apt-get update
-          sudo apt-get install wget apt-transport-https gnupg lsb-release -y
-          wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | sudo apt-key add -
-          echo "deb https://aquasecurity.github.io/trivy-repo/deb $(lsb_release -sc) main" | sudo tee -a /etc/apt/sources.list.d/trivy.list
-          sudo apt-get update
-          sudo apt-get install trivy -y
+          # Install Trivy (same pinned release as the vulnerability-report job;
+          # apt-key is no longer available on current runners). It is extracted
+          # outside the checkout so it does not end up in the scanned image.
+          TRIVY_DIR="$RUNNER_TEMP/trivy"
+          mkdir -p "$TRIVY_DIR"
+          wget -q -O "$TRIVY_DIR/trivy.tar.gz" https://github.com/aquasecurity/trivy/releases/download/v0.69.3/trivy_0.69.3_Linux-64bit.tar.gz
+          tar zxf "$TRIVY_DIR/trivy.tar.gz" -C "$TRIVY_DIR"
           
           # Build image
           docker build -t scan-image:latest .
           
           # Run scan and save results
-          trivy image --format json --output trivy-results.json scan-image:latest || true
+          "$TRIVY_DIR/trivy" image --format json --output trivy-results.json scan-image:latest || true
           
           # Convert JSON to SARIF if needed
           echo "Scan completed"
@@ -201,15 +201,18 @@ jobs:
         
       - name: Run Trivy vulnerability scanner
         run: |
-          # Download and run Trivy directly
-          wget https://github.com/aquasecurity/trivy/releases/download/v0.69.3/trivy_0.69.3_Linux-64bit.tar.gz
-          tar zxvf trivy_0.69.3_Linux-64bit.tar.gz
+          # Download Trivy outside the checkout so it does not end up in the
+          # scanned image
+          TRIVY_DIR="$RUNNER_TEMP/trivy"
+          mkdir -p "$TRIVY_DIR"
+          wget -q -O "$TRIVY_DIR/trivy.tar.gz" https://github.com/aquasecurity/trivy/releases/download/v0.69.3/trivy_0.69.3_Linux-64bit.tar.gz
+          tar zxf "$TRIVY_DIR/trivy.tar.gz" -C "$TRIVY_DIR"
           
           # Build the image
           docker build -t test-scan:latest .
           
           # Run scan and save to file
-          ./trivy image --format table --severity HIGH,CRITICAL test-scan:latest > vulnerability-report.txt || true
+          "$TRIVY_DIR/trivy" image --format table --severity HIGH,CRITICAL test-scan:latest > vulnerability-report.txt || true
           
           # Display the report
           echo "=== Vulnerability Report ==="
