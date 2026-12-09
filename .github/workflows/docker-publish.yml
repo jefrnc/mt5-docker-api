@@ -156,19 +156,16 @@ jobs:
 
       - name: Run Trivy in JSON format
         run: |
-          # Install Trivy
-          sudo apt-get update
-          sudo apt-get install wget apt-transport-https gnupg lsb-release -y
-          wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | sudo apt-key add -
-          echo "deb https://aquasecurity.github.io/trivy-repo/deb $(lsb_release -sc) main" | sudo tee -a /etc/apt/sources.list.d/trivy.list
-          sudo apt-get update
-          sudo apt-get install trivy -y
+          # Install Trivy (same pinned release as the vulnerability-report job;
+          # apt-key is no longer available on current runners)
+          wget https://github.com/aquasecurity/trivy/releases/download/v0.69.3/trivy_0.69.3_Linux-64bit.tar.gz
+          tar zxvf trivy_0.69.3_Linux-64bit.tar.gz
           
           # Build image
           docker build -t scan-image:latest .
           
           # Run scan and save results
-          trivy image --format json --output trivy-results.json scan-image:latest || true
+          ./trivy image --format json --output trivy-results.json scan-image:latest || true
           
           # Convert JSON to SARIF if needed
           echo "Scan completed"
