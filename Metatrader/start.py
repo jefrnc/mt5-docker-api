@@ -215,8 +215,12 @@ class MT5Installer:
                     'checksum': self._calculate_checksum(dest_path)
                 })
             except OSError as cache_error:
-                tmp_cache_file.unlink(missing_ok=True)
                 logger.warning(f"No se pudo guardar {dest_path.name} en caché: {cache_error}")
+                try:
+                    tmp_cache_file.unlink(missing_ok=True)
+                except OSError:
+                    # La limpieza es de mejor esfuerzo (p. ej. caché de solo lectura)
+                    pass
             
             logger.info(f"Descarga completada: {dest_path}")
             return True

@@ -252,6 +252,29 @@ class TestMT5Installer(unittest.TestCase):
         self.assertEqual(dest.read_bytes(), b"test data")
         self.assertEqual(list(self.installer.cache_dir.glob("downloaded.exe*")), [])
 
+    @patch("requests.Session.get")
+    def test_download_file_unwritable_cache_still_succeeds(self, mock_get):
+        """Test a cache that cannot be written or cleaned does not fail the download"""
+        mock_response = Mock()
+        mock_response.headers = {"content-length": "100"}
+        mock_response.iter_content = Mock(return_value=[b"test data"])
+        mock_response.raise_for_status = Mock()
+        mock_get.return_value = mock_response
+
+        dest = Path(self.temp_dir) / "downloaded.exe"
+        real_unlink = Path.unlink
+
+        def read_only_unlink(path, *args, **kwargs):
+            if path.parent == self.installer.cache_dir:
+                raise PermissionError("read-only file system")
+            return real_unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", read_only_unlink):
+            result = self.installer.download_file("http://test.com/file.exe", dest)
+
+        self.assertTrue(result)
+        self.assertEqual(dest.read_bytes(), b"test data")
+
     def test_download_file_interrupted(self):
         """Test download interruption by kill signal"""
         self.installer.killer.kill_now = True
