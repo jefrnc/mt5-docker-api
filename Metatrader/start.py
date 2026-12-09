@@ -11,6 +11,7 @@ import logging
 import signal
 import hashlib
 import json
+import shutil
 from pathlib import Path
 from typing import Optional, Dict
 import requests
@@ -74,10 +75,15 @@ class GracefulKiller:
 class MT5Installer:
     """Instalador mejorado de MetaTrader5 con caché y verificación"""
     
-    def __init__(self):
-        self.settings = settings
+    def __init__(self, installer_settings=None):
+        # Sin argumentos se comporta igual que antes: settings globales y
+        # caché en /config/.cache. Pasar settings permite usar otro directorio.
+        self.settings = installer_settings or settings
         self.session = self._create_session()
-        self.cache_dir = Path("/config/.cache")
+        if installer_settings is not None:
+            self.cache_dir = Path(installer_settings.get_cache_dir())
+        else:
+            self.cache_dir = Path("/config/.cache")
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.killer = GracefulKiller()
         self.processes = []
@@ -149,8 +155,13 @@ class MT5Installer:
                 cache_time = datetime.fromisoformat(cache_metadata.get('timestamp', ''))
                 if datetime.now() - cache_time < timedelta(days=7):
                     logger.info(f"Usando archivo del caché: {dest_path.name}")
-                    cache_file.rename(dest_path)
-                    return True
+                    try:
+                        # shutil.move también funciona entre filesystems distintos
+                        shutil.move(str(cache_file), str(dest_path))
+                        return True
+                    except OSError as cache_error:
+                        # Si no se puede recuperar, se descarga de nuevo
+                        logger.warning(f"No se pudo usar el caché de {dest_path.name}: {cache_error}")
             
             logger.info(f"Descargando {url} a {dest_path}")
             response = self.session.get(
@@ -185,12 +196,31 @@ class MT5Installer:
                 return False
             
             # Guardar en caché
+            # Path.link_to() fue eliminado en Python 3.12. Un fallo al cachear
+            # no debe hacer fallar una descarga que ya terminó bien.
+            # Se arma en un temporal y se publica al final, para que una copia
+            # interrumpida no deje una entrada de caché incompleta.
             cache_file = self.cache_dir / dest_path.name
-            dest_path.link_to(cache_file)
-            self._save_cache_metadata(url, {
-                'timestamp': datetime.now().isoformat(),
-                'checksum': self._calculate_checksum(dest_path)
-            })
+            tmp_cache_file = self.cache_dir / f"{dest_path.name}.tmp"
+            try:
+                tmp_cache_file.unlink(missing_ok=True)
+                try:
+                    os.link(dest_path, tmp_cache_file)
+                except OSError:
+                    # Enlace duro no disponible (p. ej. otro filesystem)
+                    shutil.copy2(dest_path, tmp_cache_file)
+                os.replace(tmp_cache_file, cache_file)
+                self._save_cache_metadata(url, {
+                    'timestamp': datetime.now().isoformat(),
+                    'checksum': self._calculate_checksum(dest_path)
+                })
+            except OSError as cache_error:
+                logger.warning(f"No se pudo guardar {dest_path.name} en caché: {cache_error}")
+                try:
+                    tmp_cache_file.unlink(missing_ok=True)
+                except OSError:
+                    # La limpieza es de mejor esfuerzo (p. ej. caché de solo lectura)
+                    pass
             
             logger.info(f"Descarga completada: {dest_path}")
             return True
@@ -253,7 +283,7 @@ class MT5Installer:
                 "wine", "msiexec", "/i", 
                 str(mono_installer), "/qn"
             ], check=False)
-            mono_installer.unlink()
+            mono_installer.unlink(missing_ok=True)
             logger.info("Mono instalado correctamente")
     
     def install_mt5(self):
