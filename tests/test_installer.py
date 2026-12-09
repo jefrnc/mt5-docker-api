@@ -205,6 +205,53 @@ class TestMT5Installer(unittest.TestCase):
         self.assertTrue(result)
         self.assertTrue(dest.exists())
 
+    @patch("requests.Session.get")
+    def test_download_file_cache_unusable_downloads_again(self, mock_get):
+        """Test a cache entry that cannot be retrieved falls back to download"""
+        mock_response = Mock()
+        mock_response.headers = {"content-length": "100"}
+        mock_response.iter_content = Mock(return_value=[b"fresh data"])
+        mock_response.raise_for_status = Mock()
+        mock_get.return_value = mock_response
+
+        url = "http://test.com/file.exe"
+        dest = Path(self.temp_dir) / "downloaded.exe"
+        (self.installer.cache_dir / dest.name).write_text("cached content")
+        self.installer._save_cache_metadata(
+            url, {"timestamp": datetime.now().isoformat(), "checksum": "test"}
+        )
+
+        with patch("shutil.move", side_effect=OSError("cross-device link")):
+            result = self.installer.download_file(url, dest)
+
+        mock_get.assert_called_once()
+        self.assertTrue(result)
+        self.assertEqual(dest.read_bytes(), b"fresh data")
+
+    @patch("requests.Session.get")
+    def test_download_file_failed_cache_copy_leaves_no_entry(self, mock_get):
+        """Test a failed cache copy does not publish a partial cache entry"""
+        mock_response = Mock()
+        mock_response.headers = {"content-length": "100"}
+        mock_response.iter_content = Mock(return_value=[b"test data"])
+        mock_response.raise_for_status = Mock()
+        mock_get.return_value = mock_response
+
+        dest = Path(self.temp_dir) / "downloaded.exe"
+
+        def partial_copy(src, dst):
+            Path(dst).write_bytes(b"te")
+            raise OSError("no space left on device")
+
+        with patch("os.link", side_effect=OSError("cross-device link")), patch(
+            "shutil.copy2", side_effect=partial_copy
+        ):
+            result = self.installer.download_file("http://test.com/file.exe", dest)
+
+        self.assertTrue(result)
+        self.assertEqual(dest.read_bytes(), b"test data")
+        self.assertEqual(list(self.installer.cache_dir.glob("downloaded.exe*")), [])
+
     def test_download_file_interrupted(self):
         """Test download interruption by kill signal"""
         self.installer.killer.kill_now = True

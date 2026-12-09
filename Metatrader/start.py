@@ -155,8 +155,13 @@ class MT5Installer:
                 cache_time = datetime.fromisoformat(cache_metadata.get('timestamp', ''))
                 if datetime.now() - cache_time < timedelta(days=7):
                     logger.info(f"Usando archivo del caché: {dest_path.name}")
-                    cache_file.rename(dest_path)
-                    return True
+                    try:
+                        # shutil.move también funciona entre filesystems distintos
+                        shutil.move(str(cache_file), str(dest_path))
+                        return True
+                    except OSError as cache_error:
+                        # Si no se puede recuperar, se descarga de nuevo
+                        logger.warning(f"No se pudo usar el caché de {dest_path.name}: {cache_error}")
             
             logger.info(f"Descargando {url} a {dest_path}")
             response = self.session.get(
@@ -193,19 +198,24 @@ class MT5Installer:
             # Guardar en caché
             # Path.link_to() fue eliminado en Python 3.12. Un fallo al cachear
             # no debe hacer fallar una descarga que ya terminó bien.
+            # Se arma en un temporal y se publica al final, para que una copia
+            # interrumpida no deje una entrada de caché incompleta.
             cache_file = self.cache_dir / dest_path.name
+            tmp_cache_file = self.cache_dir / f"{dest_path.name}.tmp"
             try:
-                cache_file.unlink(missing_ok=True)
+                tmp_cache_file.unlink(missing_ok=True)
                 try:
-                    os.link(dest_path, cache_file)
+                    os.link(dest_path, tmp_cache_file)
                 except OSError:
                     # Enlace duro no disponible (p. ej. otro filesystem)
-                    shutil.copy2(dest_path, cache_file)
+                    shutil.copy2(dest_path, tmp_cache_file)
+                os.replace(tmp_cache_file, cache_file)
                 self._save_cache_metadata(url, {
                     'timestamp': datetime.now().isoformat(),
                     'checksum': self._calculate_checksum(dest_path)
                 })
             except OSError as cache_error:
+                tmp_cache_file.unlink(missing_ok=True)
                 logger.warning(f"No se pudo guardar {dest_path.name} en caché: {cache_error}")
             
             logger.info(f"Descarga completada: {dest_path}")
